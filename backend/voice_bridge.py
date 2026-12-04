@@ -460,7 +460,10 @@ def write_idtags(message: dict) -> dict:
     source = audio_path(message.get("input_path"))
     tags = message.get("tags") if isinstance(message.get("tags"), dict) else {}
     extension = source.suffix.lower() or ".mp3"
-    output_path = output_file(message.get("name") or f"{source.stem}_idtag", extension)
+    # Igual que la versión de escritorio: los IDTAG se guardan en el propio archivo.
+    # FFmpeg no puede escribir sobre su entrada, así que se genera un temporal junto
+    # al original y después se sustituye de forma atómica.
+    output_path = source.with_name(f"{source.stem}.idtag-tmp{source.suffix}")
     cover = None
     if message.get("cover_path") and extension == ".mp3":
         cover = audio_path(message.get("cover_path"))
@@ -477,10 +480,17 @@ def write_idtags(message: dict) -> dict:
     else:
         command.extend(["-codec:a", "copy"])
     command.append(str(output_path))
-    process = subprocess.run(command, capture_output=True, check=False, timeout=180)
-    if process.returncode != 0:
-        raise RuntimeError((process.stderr or b"No se pudieron guardar los IDTAG.").decode("utf-8", errors="replace").strip())
-    return {"path": str(output_path), "bytes": output_path.stat().st_size, "tags": tags, "cover": str(cover) if cover else None}
+    try:
+        process = subprocess.run(command, capture_output=True, check=False, timeout=180)
+        if process.returncode != 0:
+            raise RuntimeError((process.stderr or b"No se pudieron guardar los IDTAG.").decode("utf-8", errors="replace").strip())
+        try:
+            os.replace(output_path, source)
+        except PermissionError as error:
+            raise RuntimeError(f"No se pudo sobrescribir {source.name}: el archivo está en uso o es de solo lectura.") from error
+    finally:
+        output_path.unlink(missing_ok=True)
+    return {"path": str(source), "bytes": source.stat().st_size, "tags": tags, "cover": str(cover) if cover else None}
 
 
 def split_audio(message: dict) -> dict:
