@@ -31,15 +31,9 @@ const jobs = new Map();
 
 for (const directory of [OUTPUT_ROOT, MCP_ROOT, MANIFEST_ROOT, PROJECTS_ROOT]) fs.mkdirSync(directory, { recursive: true });
 
+const pythonRuntime = require(path.join(APP_ROOT, 'backend', 'python-runtime.cjs'));
 function pythonExecutable() {
-  const candidates = [
-    path.join(SOURCE_ROOT, 'runtime', '.venv', 'Scripts', 'python.exe'),
-    path.join(SOURCE_ROOT, 'tools', 'python', 'Python311', 'python.exe'),
-    path.join(SOURCE_ROOT, 'tools', 'python', 'Python312', 'python.exe')
-  ];
-  const executable = candidates.find(candidate => fs.existsSync(candidate));
-  if (!executable) throw new Error(`No se encuentra Python portable dentro de ${SOURCE_ROOT}`);
-  return executable;
+  return pythonRuntime.pythonExecutable(SOURCE_ROOT);
 }
 
 class Bridge {

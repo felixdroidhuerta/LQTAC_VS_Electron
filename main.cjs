@@ -4,6 +4,7 @@ const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 const { pathToFileURL } = require('node:url');
+const pythonRuntime = require('./backend/python-runtime.cjs');
 
 const DEV_SOURCE_ROOT = path.resolve(__dirname, '..', 'LQTAC_VS');
 const PACKAGED_SOURCE_ROOT = path.join(process.resourcesPath || __dirname, 'LQTAC_VS');
@@ -107,16 +108,7 @@ class PythonBridge {
   }
 
   pythonExecutable() {
-    const candidates = [
-      path.join(SOURCE_ROOT, 'runtime', '.venv', 'Scripts', 'python.exe'),
-      path.join(SOURCE_ROOT, 'tools', 'python', 'Python311', 'python.exe'),
-      path.join(SOURCE_ROOT, 'tools', 'python', 'Python312', 'python.exe')
-    ];
-    const executable = candidates.find(candidate => fs.existsSync(candidate));
-    if (!executable) {
-      throw new Error(`No se encuentra el runtime Python portable. Carpeta buscada: ${SOURCE_ROOT}`);
-    }
-    return executable;
+    return pythonRuntime.pythonExecutable(SOURCE_ROOT);
   }
 
   start() {
