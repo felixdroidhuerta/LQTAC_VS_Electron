@@ -22,10 +22,19 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'VOICE_STUDIO_MCP.cmd')) {
 $sttSource = Join-Path $projectRoot 'data\stt'
 $sttTarget = Join-Path $portableRoot 'data\stt'
 $fasterTarget = Join-Path $sttTarget 'faster\bin\lqtac-faster-whisper.exe'
-if ((Test-Path -LiteralPath $sttSource) -and -not (Test-Path -LiteralPath $fasterTarget)) {
-    New-Item -ItemType Directory -Path $sttTarget -Force | Out-Null
-    Copy-Item -Path (Join-Path $sttSource '*') -Destination $sttTarget -Recurse -Force
-    Write-Host 'Motores STT independientes copiados al portable.' -ForegroundColor Green
+# Sin base_library.zip el ejecutable de Faster Whisper existe pero no arranca.
+$fasterLibrary = 'faster\bin\_internal\base_library.zip'
+$sttComplete = (Test-Path -LiteralPath $fasterTarget) -and (Test-Path -LiteralPath (Join-Path $sttTarget $fasterLibrary))
+if (-not $sttComplete) {
+    if (Test-Path -LiteralPath (Join-Path $sttSource $fasterLibrary)) {
+        # Robocopy omite los archivos iguales y conserva los modelos propios del portable.
+        & robocopy $sttSource $sttTarget /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ /XF whisper-bin-x64.zip
+        if ($LASTEXITCODE -gt 7) { throw "Robocopy no pudo copiar los motores STT. Codigo: $LASTEXITCODE" }
+        $global:LASTEXITCODE = 0
+        Write-Host 'Motores STT independientes copiados al portable.' -ForegroundColor Green
+    } else {
+        Write-Warning "Faster Whisper no funcionara en el portable: falta $fasterLibrary tambien en $sttSource"
+    }
 }
 if (Test-Path -LiteralPath (Join-Path $projectRoot 'README.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination (Join-Path $portableRoot 'README.md') -Force

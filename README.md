@@ -54,3 +54,5 @@ powershell -ExecutionPolicy Bypass -File .\BUILD_PORTABLE.ps1
 El resultado se genera fuera del proyecto, en `Documents\LQTAC_Voice_Studio_Electron_Portable_v0.1.0`. Copia la carpeta completa y ejecuta `INICIAR_LQTAC_VOICE_STUDIO.bat`.
 
 Si ya existe el portable y solo quieres aplicar cambios de UI o lógica, ejecuta `ACTUALIZAR_PORTABLE_LQTAC_VOICE_STUDIO.bat`; no vuelve a copiar los modelos pesados.
+
+Los motores STT se toman de `data\stt`, que no está en Git. Debe estar completo, incluido `faster\bin\_internal\base_library.zip`: sin ese archivo Faster Whisper no arranca.

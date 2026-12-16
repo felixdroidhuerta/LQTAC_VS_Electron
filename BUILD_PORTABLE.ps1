@@ -47,6 +47,17 @@ $robocopyArgs = @($sourceRoot, $portableSource, '/E', '/XJ', '/R:1', '/W:1', '/N
 & robocopy @robocopyArgs
 if ($LASTEXITCODE -gt 7) { throw "Robocopy no pudo copiar el runtime de Voice Studio. Código: $LASTEXITCODE" }
 
+Write-Host 'Copiando motores y modelos STT...'
+$sttSource = Join-Path $projectRoot 'data\stt'
+$fasterLibrary = 'faster\bin\_internal\base_library.zip'
+if (Test-Path -LiteralPath (Join-Path $sttSource $fasterLibrary)) {
+    & robocopy $sttSource (Join-Path $outputRoot 'data\stt') /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ /XF whisper-bin-x64.zip
+    if ($LASTEXITCODE -gt 7) { throw "Robocopy no pudo copiar los motores STT. Codigo: $LASTEXITCODE" }
+    $global:LASTEXITCODE = 0
+} else {
+    Write-Warning "El portable se crea sin motores STT: falta $fasterLibrary en $sttSource"
+}
+
 $launcher = @'
 @echo off
 setlocal

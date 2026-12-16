@@ -41,20 +41,31 @@ def api(route, payload=None, method=None):
     except urllib.error.HTTPError as error:
         raise RuntimeError(f'GitHub HTTP {error.code}: {route}') from None
 
+# PyInstaller guarda aquí la biblioteca estándar de Python: sin este ZIP el ejecutable no arranca.
+PYINSTALLER_STDLIB = 'base_library.zip'
+
 def safe(relative):
     parts = relative.parts
     low = [p.lower() for p in parts]
     if any(p in {'__pycache__','.git','logs','outputs','projects','temp','voice_samples','.cache','downloads'} for p in low): return False
     if any(p.startswith('.env') or p in {'token','stored_tokens','.git-credentials'} for p in low): return False
-    if relative.suffix.lower() in {'.log','.bak','.pyc','.zip'}: return False
+    if relative.suffix.lower() in {'.log','.bak','.pyc'}: return False
+    if relative.suffix.lower() == '.zip' and not (relative.name == PYINSTALLER_STDLIB and relative.parent.name == '_internal'): return False
     if 'config' in low and relative.suffix.lower() == '.json' and relative.name != 'voice_profiles.json': return False
     return True
+
+def check_bundles(files):
+    included = set(files)
+    for folder in sorted({file.parent for file in files if file.parent.name == '_internal' and file.match('python3*.dll')}):
+        if folder / PYINSTALLER_STDLIB not in included:
+            raise RuntimeError(f'Ejecutable PyInstaller incompleto, falta {PYINSTALLER_STDLIB}: {folder}')
 
 def prepare():
     OUT.mkdir(exist_ok=True)
     target = OUT / ZIP_NAME
     if target.exists(): raise RuntimeError('El archivo de distribución ya existe. No se sobrescribe.')
     files = sorted(p for p in PORTABLE.rglob('*') if p.is_file() and not p.is_symlink() and safe(p.relative_to(PORTABLE)))
+    check_bundles(files)
     print(f'Empaquetando {len(files)} archivos, sin proyectos, audios personales ni muestras de voz.', flush=True)
     with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED, compresslevel=3, allowZip64=True) as archive:
         for index, file in enumerate(files):
