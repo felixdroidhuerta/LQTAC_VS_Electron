@@ -56,7 +56,7 @@ document.addEventListener('click', event => { if (!help.contains(event.target)) 
 document.addEventListener('keydown', event => { if (event.key === 'Escape') help.open = false; });
 const about = document.createElement('dialog');
 about.className = 'about-dialog';
-about.innerHTML = '<img class="about-icon" src="../assets/voice-studio-wave-icon.png" alt=""><h2>Voice Studio</h2><div class="brand-signature">by <img src="../assets/lqtac-wordmark.png" alt="LQTAC"></div><p>Versión Python de referencia: V1.14 · Electron 0.1.0</p><p>Generación, clonación y transcripción de voz.<br>Edición de audio, efectos y proyectos.<br>Proyecto LoQueTengoAquiColgado Voice Studio.</p><p>Creado por LoQueTengoAquiColgado.<br>Asistencia técnica y desarrollo iterativo con ChatGPT.</p><p>Componentes locales: FFmpeg, SoX, Edge TTS, Azure Speech, MeloTTS, OpenVoice V2, Qwen Local y Clonador.</p>';
+about.innerHTML = '<img class="about-icon" src="../assets/voice-studio-wave-icon.png" alt=""><h2>Voice Studio</h2><div class="brand-signature">by <img src="../assets/lqtac-wordmark.png" alt="LQTAC"></div><p>Versión Python de referencia: V1.14 · Electron 0.1.2</p><p>Generación, clonación y transcripción de voz.<br>Edición de audio, efectos y proyectos.<br>Proyecto LoQueTengoAquiColgado Voice Studio.</p><p>Creado por LoQueTengoAquiColgado.<br>Asistencia técnica y desarrollo iterativo con ChatGPT.</p><p>Componentes locales: FFmpeg, SoX, Edge TTS, Azure Speech, MeloTTS, OpenVoice V2, Qwen Local y Clonador.</p>';
 document.body.append(about);
 button('Cerrar', () => about.close(), about);
 button('Acerca de…', () => { help.open = false; about.showModal(); }, menu);

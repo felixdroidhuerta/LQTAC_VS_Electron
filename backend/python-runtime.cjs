@@ -21,12 +21,12 @@ function relocateVenv(sourceRoot, venvDir) {
   const configFile = path.join(venvDir, 'pyvenv.cfg');
   if (!fs.existsSync(configFile)) return;
   const config = readConfig(configFile);
-  if (config.home && fs.existsSync(path.join(config.home, 'python.exe'))) return;
   const [major, minor] = String(config.version || config.version_info || '').split('.');
   if (!major || !minor) return;
   const home = path.join(sourceRoot, 'tools', 'python', `Python${major}${minor}`);
   const executable = path.join(home, 'python.exe');
   if (!fs.existsSync(executable)) return;
+  if (config.home && path.resolve(config.home).toLowerCase() === path.resolve(home).toLowerCase()) return;
   const original = fs.readFileSync(configFile, 'utf8');
   const updated = original
     .replace(/^(\s*home\s*=).*$/m, `$1 ${home}`)
@@ -59,6 +59,7 @@ function pythonExecutable(sourceRoot) {
   relocateVenvs(sourceRoot);
   const venvDir = path.join(sourceRoot, 'runtime', '.venv');
   const candidates = [
+    venvUsable(path.join(sourceRoot, 'runtime', '.venv_light')) ? path.join(sourceRoot, 'runtime', '.venv_light', 'Scripts', 'python.exe') : null,
     venvUsable(venvDir) ? path.join(venvDir, 'Scripts', 'python.exe') : null,
     path.join(sourceRoot, 'tools', 'python', 'Python311', 'python.exe'),
     path.join(sourceRoot, 'tools', 'python', 'Python312', 'python.exe')

@@ -188,6 +188,62 @@ class PythonBridge {
 }
 
 const bridge = new PythonBridge();
+const COMPONENT_MANIFEST = path.join(__dirname, 'component_manifest.json');
+const COMPONENT_ROOT = process.env.LQTAC_COMPONENT_ROOT || (app.isPackaged ? EXECUTABLE_ROOT : path.resolve(__dirname, '..'));
+let componentInstallInProgress = false;
+
+function componentStatus() {
+  if (!fs.existsSync(COMPONENT_MANIFEST)) return [];
+  const manifest = JSON.parse(fs.readFileSync(COMPONENT_MANIFEST, 'utf8'));
+  if (manifest.schema !== 1) throw new Error('Catálogo de componentes no válido.');
+  return Object.entries(manifest.components || {}).map(([id, component]) => ({
+    id,
+    name: component.name,
+    installed: (component.checks || []).every(relative => fs.existsSync(path.join(COMPONENT_ROOT, relative))),
+    downloadBytes: (component.archives || []).reduce((total, archive) => total + Number(archive.size || 0), 0)
+  }));
+}
+
+function installComponent(id) {
+  const component = componentStatus().find(item => item.id === id);
+  if (!component) throw new Error('Componente no disponible en esta edición.');
+  if (component.installed) return Promise.resolve(componentStatus());
+  if (componentInstallInProgress) throw new Error('Ya se está instalando otro componente.');
+  const python = pythonRuntime.pythonExecutable(SOURCE_ROOT);
+  componentInstallInProgress = true;
+  return new Promise((resolve, reject) => {
+    const child = spawn(python, ['-u', path.join(__dirname, 'backend', 'components.py'), 'install', id, '--root', COMPONENT_ROOT], {
+      cwd: __dirname,
+      env: { ...process.env, PYTHONUTF8: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let buffer = '';
+    let failure = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      buffer += chunk;
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        try {
+          const progress = JSON.parse(line);
+          if (progress.event === 'error') failure = progress.message;
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('components:progress', progress);
+        } catch (_) { /* Ignore non-JSON tool output. */ }
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => { failure = chunk.trim() || failure; });
+    child.on('error', error => { componentInstallInProgress = false; reject(error); });
+    child.on('close', code => {
+      componentInstallInProgress = false;
+      if (code !== 0) return reject(new Error(failure || `No se pudo instalar ${id}.`));
+      pythonRuntime.relocateVenvs(SOURCE_ROOT);
+      resolve(componentStatus());
+    });
+  });
+}
 const mcpClients = require('./mcp/clients.cjs');
 const mcpCommand = () => {
   if (app.isPackaged) return process.execPath;
@@ -213,6 +269,8 @@ ipcMain.handle('mcp:install', async (_event, target) => {
 });
 
 ipcMain.handle('voice:status', () => bridge.request('status'));
+ipcMain.handle('components:status', () => componentStatus());
+ipcMain.handle('components:install', (_event, id) => installComponent(id));
 ipcMain.handle('stt:status', () => bridge.request('stt:status'));
 ipcMain.handle('stt:transcribe', (_event, payload) => bridge.request('stt:transcribe', payload));
 ipcMain.handle('voice:ping', () => bridge.request('ping'));

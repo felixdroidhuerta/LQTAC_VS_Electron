@@ -211,19 +211,48 @@ def save_clone_profile(message: dict) -> dict:
         raise ValueError("La muestra de clonación debe ser un archivo WAV.")
     if not reference_text:
         raise ValueError("Falta la transcripción exacta de la muestra WAV.")
+    probe = subprocess.run(
+        [str(ffmpeg_executable().with_name("ffprobe.exe")), "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", str(sample)],
+        capture_output=True, text=True, check=True,
+    )
+    duration = float(probe.stdout.strip())
+    if not 3 <= duration <= 12.5:
+        raise ValueError("Para Qwen con OpenVINO, usa un WAV de 3 a 12 segundos y escribe la transcripción exacta de ese fragmento.")
     samples_dir = SOURCE_ROOT / "data" / "voice_samples"
     samples_dir.mkdir(parents=True, exist_ok=True)
     target = samples_dir / f"{safe_output_name(name)}.wav"
-    shutil.copy2(sample, target)
+    if sample.resolve() != target.resolve():
+        shutil.copy2(sample, target)
+    qwen_target = samples_dir / f"{safe_output_name(name)}_Qwen_OpenVINO_12s.wav"
+    conversion = subprocess.run(
+        [str(ffmpeg_executable()), "-hide_banner", "-loglevel", "error", "-y", "-i", str(target),
+         "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(qwen_target)],
+        capture_output=True, text=True, check=False,
+    )
+    if conversion.returncode != 0 or not qwen_target.is_file():
+        raise RuntimeError((conversion.stderr or "No se pudo preparar la muestra para OpenVINO.").strip())
     profiles = clone_profiles()
     relative = target.relative_to(SOURCE_ROOT).as_posix()
-    profiles[name] = {"sample": relative, "reference_audio": relative, "language": language, "accent": "es-ES" if language == "es" else language, "ref_text": reference_text, "reference_text": reference_text, "engines": {"qwen3_base": {"enabled": True, "model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "sample": relative, "ref_audio": relative, "ref_text": reference_text}, "openvoice_v2": {"enabled": True, "model": "OpenVoice V2 + MeloTTS", "sample": relative, "ref_audio": relative, "ref_text": reference_text}}}
+    qwen_relative = qwen_target.relative_to(SOURCE_ROOT).as_posix()
+    profiles[name] = {"sample": relative, "reference_audio": relative, "language": language, "accent": "es-ES" if language == "es" else language, "ref_text": reference_text, "reference_text": reference_text, "engines": {"qwen3_base": {"enabled": True, "model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "sample": qwen_relative, "ref_audio": qwen_relative, "ref_text": reference_text, "backend": "openvino-cpu"}, "openvoice_v2": {"enabled": True, "model": "OpenVoice V2 + MeloTTS", "sample": relative, "ref_audio": relative, "ref_text": reference_text}}}
     PROFILES_FILE.parent.mkdir(parents=True, exist_ok=True)
     PROFILES_FILE.write_text(json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"name": name, "sample": str(target), "language": language, "reference_text": reference_text}
 
 
+def generation_backend(process: subprocess.CompletedProcess | None, fallback: str) -> str:
+    output = process.stdout if process else ""
+    marker = re.search(r"^LQTAC_BACKEND=(.+)$", output, re.MULTILINE)
+    if marker:
+        return marker.group(1).strip()
+    if "OK OpenVINO CPU" in output:
+        return "OpenVINO · CPU"
+    return fallback
+
+
 def clone_generate(message: dict) -> dict:
+    started = time.perf_counter()
     profile_name = str(message.get("profile") or "").strip()
     text = str(message.get("text") or "").strip()
     engine = str(message.get("engine") or "qwen").lower()
@@ -232,8 +261,12 @@ def clone_generate(message: dict) -> dict:
     if not text:
         raise ValueError("Escribe el texto que quieres generar con la voz clonada.")
     profile = clone_profiles()[profile_name]
-    sample_value = profile.get("sample") or profile.get("reference_audio")
-    reference_text = profile.get("ref_text") or profile.get("reference_text") or ""
+    engine_key = "openvoice_v2" if engine in ("openvoice", "openvoice_v2") else "qwen3_base"
+    engine_profile = (profile.get("engines") or {}).get(engine_key) or {}
+    sample_value = (engine_profile.get("ref_audio") or engine_profile.get("sample")
+                    or profile.get("sample") or profile.get("reference_audio"))
+    reference_text = (engine_profile.get("ref_text") or profile.get("ref_text")
+                      or profile.get("reference_text") or "")
     sample = clone_profile_path(sample_value)
     if not sample.exists():
         raise FileNotFoundError(f"No existe la muestra del perfil: {sample}")
@@ -254,16 +287,19 @@ def clone_generate(message: dict) -> dict:
             raise FileNotFoundError("No está disponible el runtime local de Qwen3 TTS.")
         language_names = {"es": "Spanish", "en": "English", "fr": "French", "it": "Italian", "de": "German", "pt": "Portuguese", "zh": "Chinese", "ja": "Japanese", "ko": "Korean", "ru": "Russian"}
         language = str(profile.get("language") or "es").lower()
-        command = [str(python_path), str(script), "--text", text, "--output", str(temp_path), "--language", language_names.get(language, "Spanish"), "--model", "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "--ref-audio", str(sample), "--ref-text", reference_text]
+        command = [str(python_path), str(script), "--text", text, "--output", str(temp_path), "--language", language_names.get(language, "Spanish"), "--model", "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "--ref-audio", str(sample), "--ref-text", reference_text, "--backend", "openvino-cpu"]
     process = subprocess.run(command, cwd=str(SOURCE_ROOT), capture_output=True, text=True, check=False, timeout=1800)
     if process.returncode != 0:
-        detail = (process.stderr or process.stdout or "El motor de clonación falló sin detalle.").strip()
+        detail = (process.stderr or process.stdout or f"El motor de clonación terminó con código {process.returncode} sin mostrar detalle ({python_path}).").strip()
         raise RuntimeError(detail[-4000:])
     if not temp_path.exists():
         raise RuntimeError("El motor de clonación no generó el WAV esperado.")
     rendered = render_audio({"input_path": str(temp_path), "volume": parse_percent(message.get("volume"), 0), "effect": "none", "cuts": [], "duration": 0, "name": "clone_render"})
     temp_path.unlink(missing_ok=True)
-    return {"path": rendered["path"], "bytes": rendered["bytes"], "profile": profile_name, "engine": engine}
+    fallback = "PyTorch" if engine == "qwen" else "OpenVoice V2"
+    return {"path": rendered["path"], "bytes": rendered["bytes"], "profile": profile_name,
+            "engine": engine, "backend": generation_backend(process, fallback),
+            "elapsed_seconds": round(time.perf_counter() - started, 2)}
 
 
 def analyze_audio(message: dict) -> dict:
@@ -563,9 +599,12 @@ def _apply_voice_adjustments(path: Path, message: dict, name: str) -> Path:
 
 
 def generate_voice(message: dict) -> dict:
+    started = time.perf_counter()
     engine = str(message.get("engine") or "edge").lower()
     if engine == "edge":
-        return generate_edge(message)
+        result = generate_edge(message)
+        return {**result, "engine": engine, "backend": "Edge TTS · servicio online",
+                "elapsed_seconds": round(time.perf_counter() - started, 2)}
     text = str(message.get("text") or "").strip()
     if not text:
         raise ValueError("Escribe un texto antes de generar audio.")
@@ -602,7 +641,8 @@ def generate_voice(message: dict) -> dict:
         result = synth.speak_ssml_async(ssml).get()
         if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
             raise RuntimeError(f"Azure Speech no pudo sintetizar: {getattr(result, 'cancellation_details', result.reason)}")
-        return {"path": str(output), "voice": voice, "engine": engine, "bytes": output.stat().st_size}
+        return {"path": str(output), "voice": voice, "engine": engine, "bytes": output.stat().st_size,
+                "backend": "Azure Speech · nube", "elapsed_seconds": round(time.perf_counter() - started, 2)}
     elif engine == "matxa":
         if len(text) > 500:
             raise ValueError("Matxa limita el texto a 500 caracteres por generación.")
@@ -629,11 +669,14 @@ def generate_voice(message: dict) -> dict:
         raise ValueError("Motor de voz no válido.")
     process = subprocess.run(command, cwd=str(SOURCE_ROOT), capture_output=True, text=True, check=False) if engine in ("qwen", "melo") else None
     if process and process.returncode != 0:
-        raise RuntimeError((process.stderr or process.stdout or f"{engine} falló sin detalle.").strip()[-4000:])
+        raise RuntimeError((process.stderr or process.stdout or f"{engine} terminó con código {process.returncode} sin mostrar detalle.").strip()[-4000:])
     if not output.exists() or output.stat().st_size == 0:
         raise RuntimeError(f"{engine} terminó sin generar audio.")
     output = _apply_voice_adjustments(output, message, f"{engine}_adjusted")
-    return {"path": str(output), "voice": str(message.get("voice") or ""), "engine": engine, "bytes": output.stat().st_size}
+    fallback = {"qwen": "PyTorch", "melo": "MeloTTS · CPU", "matxa": "Matxa · servicio online"}
+    return {"path": str(output), "voice": str(message.get("voice") or ""), "engine": engine,
+            "bytes": output.stat().st_size, "backend": generation_backend(process, fallback[engine]),
+            "elapsed_seconds": round(time.perf_counter() - started, 2)}
 
 
 def stt_segments(path):
