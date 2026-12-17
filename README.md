@@ -10,6 +10,8 @@ Repositorio independiente: `felixdroidhuerta/LQTAC_VS_Electron`.
 
 La distribución Windows está en **Releases**, con Electron, el backend Python, herramientas y modelos STT incluidos. No se incluyen proyectos, grabaciones ni perfiles personales de clonación. Para clonar una voz, crea tu propio perfil dentro de la aplicación.
 
+**Voice Studio Light** usa el mismo código y conserva el editor, FFmpeg y los motores online. Qwen/OpenVINO, Melo/OpenVoice y STT local se ofrecen como paquetes opcionales en **Configuración → Motores locales opcionales**. La descarga verifica tamaño y SHA-256 antes de instalar. Consulta [LIGHT.md](LIGHT.md) para construir y publicar esta variante.
+
 Si la descarga aparece dividida en partes, descarga todas las partes y el script de reconstrucción a la misma carpeta. Ejecuta el script para reconstruir el ZIP y después extrae su contenido completo. Abre `LQTAC Voice Studio Electron.exe` dentro de la carpeta extraída. Edge TTS necesita conexión a Internet; STT usa los motores locales incluidos.
 
 El código fuente no contiene los runtimes ni los modelos binarios grandes: esos componentes se distribuyen en la Release. Para desarrollo, instala dependencias con `pnpm install` y prepara el backend Python descrito debajo.

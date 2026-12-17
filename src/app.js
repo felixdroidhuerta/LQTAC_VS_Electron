@@ -122,9 +122,22 @@ const EQ_BANDS = [
 
 function projectTemplate(name = 'mi_proyecto') {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  return { app: 'LQTAC Voice Studio', project_format: 'tacvs', format_version: 1, app_version: 'Electron 0.1.0', project_name: name, created_at: now, updated_at: now, creation: { system: '—', voice: '—' }, active_take_id: null, takes: [], notes: 'Proyecto portable de LQTAC Voice Studio.' };
+  return { app: 'LQTAC Voice Studio', project_format: 'tacvs', format_version: 1, app_version: 'Electron 0.1.2', project_name: name, created_at: now, updated_at: now, creation: { system: '—', voice: '—' }, active_take_id: null, takes: [], notes: 'Proyecto portable de LQTAC Voice Studio.' };
 }
 function setStatus(message) { statusMessage.textContent = message; }
+function showGenerationReport({ state, engine, backend, seconds }) {
+  const card = $('#generation-report');
+  card.hidden = false;
+  card.dataset.state = state;
+  $('#generation-report-state').textContent = state === 'running' ? 'Generando…' : state === 'error' ? 'No se generó la locución' : 'Locución generada';
+  $('#generation-report-engine').textContent = engine;
+  $('#generation-report-backend').textContent = backend || 'Pendiente';
+  const elapsed = Number(seconds);
+  $('#generation-report-time').textContent = Number.isFinite(elapsed) && seconds !== null
+    ? elapsed >= 60 ? `${Math.floor(elapsed / 60)} min ${(elapsed % 60).toLocaleString('es-ES', { maximumFractionDigits: 1 })} s`
+      : `${elapsed.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`
+    : 'Midiendo…';
+}
 function updateProjectLabel(filePath = '') { currentProjectFilePath = filePath || null; projectPathLabel.textContent = filePath ? `Proyecto: ${filePath}` : 'Proyecto nuevo sin guardar'; }
 let projectModalResolve = null;
 function closeProjectModal(result) { $('#project-modal').hidden = true; const resolve = projectModalResolve; projectModalResolve = null; if (resolve) resolve(result); }
@@ -200,6 +213,60 @@ function registerEditedTake(result) { addAudioTake(result, { name: 'Edición de 
 async function loadProjectAudio(project) { const active = project?.takes?.find(take => take.id === project.active_take_id); if (!active?.clean_audio) return resetEditor(); const info = await window.voiceStudio.getProjectAudioInfo(active.clean_audio); cutSegments = Array.isArray(active.cuts) ? active.cuts : []; await loadAudioInEditor(info.path, info.url, 'Toma cargada'); }
 
 async function refreshRuntime() { setStatus('Comprobando runtime Python local…'); try { const [info, status] = await Promise.all([window.voiceStudio.getInfo(), window.voiceStudio.getStatus()]); const connected = status.source_root_exists && Boolean(status.python_runtime); runtimeLabel.textContent = connected ? 'Runtime conectado' : 'Runtime pendiente'; connectionLabel.textContent = connected ? 'Electron ↔ Python conectado' : 'Revisar runtime Python'; $('#connection-dot').style.background = connected ? 'var(--green)' : '#f0b45a'; $('#connection-dot').style.boxShadow = connected ? '0 0 13px rgba(85, 214, 154, .72)' : '0 0 13px rgba(240, 180, 90, .65)'; $('#source-path').textContent = info.sourceRoot; $('#settings-runtime-state').textContent = connected ? 'Conectado' : 'Pendiente'; $('#settings-source-state').textContent = info.sourceRoot || '—'; $('#settings-projects-state').textContent = info.projectsRoot || '—'; setStatus(connected ? 'Runtime listo para generar y editar audio.' : 'No se encontró el runtime Python original.'); } catch (error) { runtimeLabel.textContent = 'Puente no disponible'; connectionLabel.textContent = 'Error de conexión'; $('#settings-runtime-state').textContent = 'Error'; $('#settings-source-state').textContent = 'No disponible'; $('#settings-projects-state').textContent = 'No disponible'; setStatus(error.message); } }
+let installingComponent = null;
+async function refreshComponents() {
+  const panel = $('#component-panel');
+  try {
+    const components = await window.voiceStudio.getComponents();
+    panel.hidden = !components.length;
+    const list = $('#component-list');
+    list.replaceChildren();
+    for (const component of components) {
+      const row = document.createElement('div');
+      row.className = 'component-row';
+      const detail = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = component.name;
+      const state = document.createElement('small');
+      state.textContent = component.installed ? 'Instalado' : `Descarga: ${(component.downloadBytes / (1024 ** 3)).toLocaleString('es-ES', { maximumFractionDigits: 2 })} GB`;
+      detail.append(title, state);
+      const button = document.createElement('button');
+      button.className = 'secondary-button';
+      button.textContent = component.installed ? 'Instalado' : 'Descargar e instalar';
+      button.disabled = component.installed || Boolean(installingComponent);
+      if (!component.installed) button.addEventListener('click', async () => {
+        installingComponent = component.id;
+        $('#component-message').textContent = `Preparando ${component.name}…`;
+        await refreshComponents();
+        try {
+          await window.voiceStudio.installComponent(component.id);
+          $('#component-message').textContent = `${component.name} instalado. Ya puedes usarlo.`;
+          await refreshRuntime();
+        } catch (error) {
+          $('#component-message').textContent = `No se pudo instalar ${component.name}: ${error.message}`;
+        } finally {
+          installingComponent = null;
+          await refreshComponents();
+        }
+      });
+      row.append(detail, button);
+      list.append(row);
+    }
+  } catch (error) {
+    panel.hidden = false;
+    $('#component-message').textContent = `No se pudo consultar los motores opcionales: ${error.message}`;
+  }
+}
+window.voiceStudio.onComponentProgress(progress => {
+  const message = $('#component-message');
+  if (progress.event === 'progress' && progress.phase === 'download' && progress.total) {
+    message.textContent = `Descargando ${progress.component}: ${Math.round(progress.bytes * 100 / progress.total)} %`;
+  } else if (progress.event === 'progress' && progress.phase === 'extract') {
+    message.textContent = `Preparando ${progress.component}: ${progress.archive}…`;
+  } else if (progress.event === 'error') {
+    message.textContent = progress.message;
+  }
+});
 function updateSttEngineUI() { const whisperCpp = $('#stt-engine').value === 'whispercpp'; $('#stt-runtime-label').hidden = !whisperCpp; $('#stt-select-runtime').hidden = !whisperCpp; $('#stt-model').placeholder = whisperCpp ? 'Ej.: ggml-small.bin o ruta al modelo' : 'Ej.: small o ruta a la carpeta del modelo'; $('#stt-select-model').textContent = whisperCpp ? 'Seleccionar modelo Whisper.cpp' : 'Usar modelo local de faster-whisper'; }
 async function refreshSttStatus() { try { updateSttEngineUI(); const status = await window.voiceStudio.getSttStatus(); const whisper = status.whispercpp; const faster = status.faster_whisper; const selected = $('#stt-engine').value === 'whispercpp' ? whisper : faster; const message = $('#stt-engine').value === 'whispercpp' ? `Whisper.cpp: ${whisper.ready ? 'listo' : 'pendiente'} · ${whisper.models.length} modelo(s) local(es).` : `faster-whisper: ${faster.runtime_available ? 'runtime detectado' : 'runtime no instalado'} · ${faster.models.length} modelo(s) local(es).`; $('#stt-runtime-status').textContent = message; $('#stt-status').textContent = selected.ready ? 'Motor listo para transcribir.' : 'Instala el motor y modelo local para utilizarlo.'; } catch (error) { $('#stt-runtime-status').textContent = `No se pudo comprobar STT: ${error.message}`; } }
 function showScreen(screen) { $$('[data-screen-section]').forEach(section => { section.hidden = section.dataset.screenSection !== screen; }); $$('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.screen === screen)); const headings = { generation: ['Generación de voz', 'Genera una voz y conserva el audio disponible para editarlo.'], clone: ['Clonador de voz', 'Crea voces clonadas localmente y envíalas directamente al editor.'], stt: ['STT / Transcripción', 'Transcribe audio con motores locales independientes de Voice Studio.'], projects: ['Proyectos', 'Abre y administra los proyectos guardados en la carpeta local del programa.'], editor: ['Editor de audio', 'Edita, mezcla, convierte y etiqueta el audio activo.'], settings: ['Configuración', 'Comprueba el runtime y ajusta el entorno de trabajo.'] }; const heading = headings[screen] || headings.generation; $('#screen-title').textContent = heading[0]; $('#screen-description').textContent = heading[1]; if (screen === 'projects') refreshProjects(); if (screen === 'stt') refreshSttStatus(); const frame = $('.tools-frame'); if (frame) frame.scrollTop = 0; requestAnimationFrame(redrawWaveforms); }
@@ -278,7 +345,27 @@ $('#engine').addEventListener('change', event => { if (event.target.value === 'C
 $('#engine').addEventListener('change', renderEngineFields);
 $('#load-voices').addEventListener('click', async () => { setStatus('Cargando voces de Edge TTS…'); try { const voices = await window.voiceStudio.listVoices(); const select = $('#engine-voice'); const locale = ($('#engine-locale')?.value || '').trim().toLowerCase(); const filtered = voices.filter(voice => !locale || voice.locale?.toLowerCase().startsWith(locale)); select.replaceChildren(...filtered.map(voice => { const option = document.createElement('option'); option.value = voice.short_name; option.textContent = `${voice.short_name} · ${voice.gender || ''}`; return option; })); setStatus(`Voces Edge cargadas: ${select.options.length}.`); } catch (error) { setStatus(error.message); } });
 
-$('#prepare-generation').addEventListener('click', async () => { const button = $('#prepare-generation'); const engine = $('#engine').value; const definition = engineDefinitions[engine]; button.disabled = true; generationState.textContent = 'Generando…'; setStatus(`Generando audio con ${definition.label}…`); try { const result = await window.voiceStudio.generateVoice({ engine, text: $('#voice-text').value, voice: $('#engine-voice')?.value, language: $('#engine-language')?.value, model: $('#engine-model')?.value, instruct: $('#engine-instruct')?.value, speed: $('#engine-speed')?.value, key: $('#engine-key')?.value, region: $('#engine-region')?.value, accent: $('#engine-accent')?.value, temperature: $('#engine-temperature')?.value, length_scale: $('#engine-length')?.value, rate: signed($('#motor-rate').value, '%'), pitch: signed($('#motor-pitch').value, 'Hz'), volume: signed($('#motor-volume').value, '%'), name: `${engine}_render` }); cutSegments = []; selectionStart = null; selectionEnd = null; await loadAudioInEditor(result.path, result.url, `${Math.round(result.bytes / 1024)} KB generado`); registerGeneratedTake(result); setStatus(`Audio generado con ${definition.label}.`); } catch (error) { generationState.textContent = 'Error de generación'; setStatus(error.message); } finally { button.disabled = false; } });
+$('#prepare-generation').addEventListener('click', async () => {
+  const button = $('#prepare-generation');
+  const engine = $('#engine').value;
+  const definition = engineDefinitions[engine];
+  button.disabled = true;
+  generationState.textContent = 'Generando…';
+  showGenerationReport({ state: 'running', engine: definition.label, backend: 'Pendiente', seconds: null });
+  setStatus(`Generando audio con ${definition.label}…`);
+  try {
+    const result = await window.voiceStudio.generateVoice({ engine, text: $('#voice-text').value, voice: $('#engine-voice')?.value, language: $('#engine-language')?.value, model: $('#engine-model')?.value, instruct: $('#engine-instruct')?.value, speed: $('#engine-speed')?.value, key: $('#engine-key')?.value, region: $('#engine-region')?.value, accent: $('#engine-accent')?.value, temperature: $('#engine-temperature')?.value, length_scale: $('#engine-length')?.value, rate: signed($('#motor-rate').value, '%'), pitch: signed($('#motor-pitch').value, 'Hz'), volume: signed($('#motor-volume').value, '%'), name: `${engine}_render` });
+    showGenerationReport({ state: 'success', engine: definition.label, backend: result.backend, seconds: result.elapsed_seconds });
+    cutSegments = []; selectionStart = null; selectionEnd = null;
+    await loadAudioInEditor(result.path, result.url, `${Math.round(result.bytes / 1024)} KB generado`);
+    registerGeneratedTake(result);
+    setStatus(`Audio generado con ${definition.label}.`);
+  } catch (error) {
+    generationState.textContent = 'Error de generación';
+    showGenerationReport({ state: 'error', engine: definition.label, backend: 'No disponible', seconds: null });
+    setStatus(error.message);
+  } finally { button.disabled = false; }
+});
 $('#clear-text').addEventListener('click', () => { $('#voice-text').value = ''; generationState.textContent = 'Texto limpiado'; setStatus('Texto limpiado.'); });
 [['motor-rate', 'motor-rate-value', '%'], ['motor-pitch', 'motor-pitch-value', 'Hz'], ['motor-volume', 'motor-volume-value', '%'], ['edit-volume', 'edit-volume-value', '%'], ['fx-intensity', 'fx-intensity-value', '%'], ['fx-echo-delay', 'fx-echo-delay-value', 'ms'], ['fx-bits', 'fx-bits-value', ' bits'], ['fx-metal', 'fx-metal-value', 'dB']].forEach(([input, output, suffix]) => { $(`#${input}`)?.addEventListener('input', event => { if (input.startsWith('motor-')) $(`#${output}`).value = event.target.value; else setRangeOutput(output, event.target.value, suffix); rebuildLiveFx(); }); });
 [['motor-rate','motor-rate-value'],['motor-pitch','motor-pitch-value'],['motor-volume','motor-volume-value']].forEach(([range, number]) => { $(`#${number}`).addEventListener('input', event => { const control = $(`#${range}`); const value = Math.max(Number(control.min), Math.min(Number(control.max), Number(event.target.value) || 0)); control.value = value; event.target.value = value; }); });
@@ -317,7 +404,7 @@ $('#conversion-select').addEventListener('click', async () => { const result = a
 $('#conversion-run').addEventListener('click', async () => { const input = conversionFile || currentAudioPath; if (!input) return setStatus('Selecciona o genera un audio para convertirlo.'); try { const result = await window.voiceStudio.convertAudio({ input_path: input, profile: $('#conversion-format').value, name: $('#conversion-name').value }); if (result.canceled) return setStatus('Conversión cancelada.'); await loadAudioInEditor(result.path, result.url, 'Audio convertido'); addAudioTake(result, { name: 'Conversión de audio' }); setStatus('Conversión creada como nueva toma.'); } catch (error) { setStatus(error.message); } });
 $('#idtag-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Seleccionar audio para IDTAG' }); if (!result.canceled) { idtagFile = result.filePath; $('#idtag-file').textContent = idtagFile; } });
 $('#idtag-cover-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectImageFile({ title: 'Seleccionar carátula IDTAG' }); if (!result.canceled) { idtagCoverFile = result.filePath; $('#idtag-cover-file').textContent = idtagCoverFile; $('#idtag-cover-image').src = result.url; $('#idtag-cover-preview').classList.add('has-image'); } });
-$('#idtag-run').addEventListener('click', async () => { const input = idtagFile || currentAudioPath; if (!input) return setStatus('Selecciona o genera un audio para editar sus IDTAG.'); const tags = { title: $('#tag-title').value, artist: $('#tag-artist').value, album: $('#tag-album').value, album_artist: $('#tag-album-artist').value, genre: $('#tag-genre').value, date: $('#tag-date').value, track: $('#tag-track').value, comment: $('#tag-comment').value }; try { const result = await window.voiceStudio.writeIdTags({ input_path: input, cover_path: idtagCoverFile, tags, name: 'audio_idtag' }); await loadAudioInEditor(result.path, result.url, 'IDTAG guardados'); addAudioTake(result, { name: 'Audio con IDTAG' }); setStatus(idtagCoverFile ? 'Metadatos y carátula guardados como nueva toma.' : 'Metadatos IDTAG guardados como nueva toma.'); } catch (error) { setStatus(error.message); } });
+$('#idtag-run').addEventListener('click', async () => { const input = idtagFile || currentAudioPath; if (!input) return setStatus('Selecciona o genera un audio para editar sus IDTAG.'); const tags = { title: $('#tag-title').value, artist: $('#tag-artist').value, album: $('#tag-album').value, album_artist: $('#tag-album-artist').value, genre: $('#tag-genre').value, date: $('#tag-date').value, track: $('#tag-track').value, comment: $('#tag-comment').value }; const isActive = input === currentAudioPath; const previousSrc = audioPlayer.src; const button = $('#idtag-run'); button.disabled = true; if (isActive) { audioPlayer.pause(); audioPlayer.removeAttribute('src'); audioPlayer.load(); } try { const result = await window.voiceStudio.writeIdTags({ input_path: input, cover_path: idtagCoverFile, tags }); if (isActive) await loadAudioInEditor(result.path, `${result.url}?t=${Date.now()}`, 'IDTAG guardados'); const coverNote = idtagCoverFile && !result.cover ? ' (la carátula solo se admite en MP3)' : ''; setStatus(`${result.cover ? 'Metadatos y carátula guardados' : 'Metadatos IDTAG guardados'} en ${result.path}${coverNote}.`); } catch (error) { if (isActive && previousSrc) audioPlayer.src = previousSrc; setStatus(error.message); } finally { button.disabled = false; } });
 
 async function refreshCloneProfiles(selectName = '') {
   try {
@@ -334,7 +421,29 @@ $('#clone-profile').addEventListener('change', () => { const profile = cloneProf
 $('#clone-select-sample').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Seleccionar WAV de referencia para clonar' }); if (!result.canceled) { cloneSampleFile = result.filePath; $('#clone-sample-file').textContent = cloneSampleFile; } });
 $('#clone-save-profile').addEventListener('click', async () => { if (!$('#clone-profile-name').value.trim() || !cloneSampleFile || !$('#clone-reference-text').value.trim()) return setStatus('Completa nombre, WAV y transcripción exacta para guardar el perfil.'); try { $('#clone-status').textContent = 'Guardando perfil local…'; const result = await window.voiceStudio.saveCloneProfile({ name: $('#clone-profile-name').value, sample_path: cloneSampleFile, language: $('#clone-language').value, reference_text: $('#clone-reference-text').value }); await refreshCloneProfiles(result.name); setStatus(`Perfil de clonación guardado: ${result.name}`); } catch (error) { $('#clone-status').textContent = error.message; setStatus(error.message); } });
 $('#clone-refresh').addEventListener('click', () => refreshCloneProfiles());
-$('#clone-generate').addEventListener('click', async () => { const profile = $('#clone-profile').value; if (!profile) return setStatus('Selecciona un perfil de voz clonada.'); const button = $('#clone-generate'); button.disabled = true; $('#clone-status').textContent = 'Cargando modelo local y generando…'; setStatus('Generando con el clonador local; la primera vez puede tardar.'); try { const result = await window.voiceStudio.generateClone({ profile, engine: $('#clone-engine').value, text: $('#clone-text').value, rate: signed($('#clone-rate').value, '%'), pitch: signed($('#clone-pitch').value, 'Hz'), volume: signed($('#clone-volume').value, '%'), name: 'clone_render' }); await loadAudioInEditor(result.path, result.url, `${Math.round(result.bytes / 1024)} KB · voz clonada`); addAudioTake(result, { name: `Clon · ${profile}`, tts: { mode: 'Voz clonada', profile, engine: result.engine, text: $('#clone-text').value, rate: signed($('#clone-rate').value, '%'), pitch: signed($('#clone-pitch').value, 'Hz'), volume: signed($('#clone-volume').value, '%') } }); currentProject.creation = { system: 'Voz clonada', voice: profile }; $('#clone-status').textContent = `Audio generado con ${result.engine === 'openvoice' ? 'OpenVoice V2' : 'Qwen3 Base'}.`; setStatus('Voz clonada generada y cargada en el editor.'); } catch (error) { $('#clone-status').textContent = error.message; setStatus(error.message); } finally { button.disabled = false; } });
+$('#clone-generate').addEventListener('click', async () => {
+  const profile = $('#clone-profile').value;
+  if (!profile) return setStatus('Selecciona un perfil de voz clonada.');
+  const engineName = $('#clone-engine').value === 'openvoice' ? 'OpenVoice V2' : 'Qwen3 Base';
+  const button = $('#clone-generate');
+  button.disabled = true;
+  $('#clone-status').textContent = 'Cargando modelo local y generando…';
+  showGenerationReport({ state: 'running', engine: engineName, backend: 'Pendiente', seconds: null });
+  setStatus('Generando con el clonador local; la primera vez puede tardar.');
+  try {
+    const result = await window.voiceStudio.generateClone({ profile, engine: $('#clone-engine').value, text: $('#clone-text').value, rate: signed($('#clone-rate').value, '%'), pitch: signed($('#clone-pitch').value, 'Hz'), volume: signed($('#clone-volume').value, '%'), name: 'clone_render' });
+    showGenerationReport({ state: 'success', engine: engineName, backend: result.backend, seconds: result.elapsed_seconds });
+    await loadAudioInEditor(result.path, result.url, `${Math.round(result.bytes / 1024)} KB · voz clonada`);
+    addAudioTake(result, { name: `Clon · ${profile}`, tts: { mode: 'Voz clonada', profile, engine: result.engine, backend: result.backend, elapsed_seconds: result.elapsed_seconds, text: $('#clone-text').value, rate: signed($('#clone-rate').value, '%'), pitch: signed($('#clone-pitch').value, 'Hz'), volume: signed($('#clone-volume').value, '%') } });
+    currentProject.creation = { system: 'Voz clonada', voice: profile };
+    $('#clone-status').textContent = `Audio generado con ${engineName}.`;
+    setStatus('Voz clonada generada y cargada en el editor.');
+  } catch (error) {
+    showGenerationReport({ state: 'error', engine: engineName, backend: 'No disponible', seconds: null });
+    $('#clone-status').textContent = error.message;
+    setStatus(error.message);
+  } finally { button.disabled = false; }
+});
 
 $('#preview-edit').addEventListener('click', () => focusEditor('effects')); $('#preview-cut').addEventListener('click', () => { setEditorMode('select'); focusEditor('effects'); setStatus('Modo selección activo: arrastra sobre la onda y pulsa Añadir recorte.'); }); $('#preview-fusion').addEventListener('click', () => focusEditor('fusion')); $('#preview-conversion').addEventListener('click', () => focusEditor('conversion')); $('#preview-idtag').addEventListener('click', () => focusEditor('idtag'));
 function selectExportProfile() {
@@ -364,7 +473,7 @@ $('#export-audio-top').addEventListener('click', async () => {
   } catch(error) { setStatus('Error al exportar audio: ' + error.message); }
   finally { button.disabled = false; }
 });
-$$('.nav-item').forEach(item => item.addEventListener('click', () => { const screen = item.dataset.screen || 'generation'; if (screen === 'editor') focusEditor('effects'); else if (screen === 'clone') focusClone(); else showScreen(screen); }));
+$$('.nav-item').forEach(item => item.addEventListener('click', () => { const screen = item.dataset.screen || 'generation'; if (screen === 'editor') focusEditor('effects'); else if (screen === 'clone') focusClone(); else showScreen(screen); if (screen === 'settings') refreshComponents(); }));
 const resizer = $('#dashboard-resizer'); let resizing = false; resizer.addEventListener('pointerdown', event => { resizing = true; resizer.classList.add('dragging'); resizer.setPointerCapture(event.pointerId); }); resizer.addEventListener('pointermove', event => { if (!resizing) return; const grid = $('.dashboard-grid'); const rect = grid.getBoundingClientRect(); const left = Math.max(420, Math.min(rect.width - 380, event.clientX - rect.left)); grid.style.gridTemplateColumns = `${left}px 8px minmax(300px, 1fr)`; redrawWaveforms(); }); resizer.addEventListener('pointerup', () => { resizing = false; resizer.classList.remove('dragging'); });
 window.addEventListener('resize', redrawWaveforms);
-renderEngineFields(); setRangeOutput('edit-volume-value', 0, '%'); setRangeOutput('clone-rate-value', 0, '%'); setRangeOutput('clone-pitch-value', 0, 'Hz'); setRangeOutput('clone-volume-value', 0, '%'); updateEqOutputs(); updateProjectLabel(); showScreen('generation'); refreshRuntime(); refreshCloneProfiles();
+renderEngineFields(); setRangeOutput('edit-volume-value', 0, '%'); setRangeOutput('clone-rate-value', 0, '%'); setRangeOutput('clone-pitch-value', 0, 'Hz'); setRangeOutput('clone-volume-value', 0, '%'); updateEqOutputs(); updateProjectLabel(); showScreen('generation'); refreshRuntime(); refreshCloneProfiles(); refreshComponents();
